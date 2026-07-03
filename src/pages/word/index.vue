@@ -1,87 +1,290 @@
 <template>
-    <div class="page">
-        <div class="word-wrapper">
-            <img
-                src="https://smallyangy.github.io/myImgs/docImgs/202510100851204.png"
-                class="btn-switch img-left"
-                :class="{ disabled: !text || !isDraw }"
-                @click="handlePrev"
-            />
-            <div id="character-target-div"></div>
-            <img
-                src="https://smallyangy.github.io/myImgs/docImgs/202510100851204.png"
-                class="btn-switch img-right"
-                :class="{ disabled: !text || !isDraw }"
-                @click="handelNext"
-            />
-            <!-- <right
-                theme="outline"
-                size="48rpx"
-                fill="#cccccc"
-                :strokeWidth="3"
-            /> -->
-        </div>
-        <div class="count-wrapper">{{ textIndex }} / {{ textLength }}</div>
-        <div class="operate">
-            <div class="input-wrapper">
-                <input
-                    v-model="text"
-                    class="word-input"
-                    type="text"
-                    placeholder="请输入整句话，不含标点"
-                    @change="updateWords"
-                />
-                <!-- 清除按钮 -->
-                <div
-                    v-if="text"
-                    class="btn-clear"
-                    @click="clearText"
-                ></div>
-                <div
-                    class="btn-create"
-                    @click="updateWords"
-                >
-                    生成
-                </div>
-            </div>
+    <view class="page">
+        <view class="page-shell">
+            <view class="parent-panel surface-card">
+                <view class="panel-heading">
+                    <text class="panel-kicker">父母输入</text>
+                    <text class="panel-title">写一句话</text>
+                </view>
 
-            <div class="middle-btns">
-                <div @click="handleRePlay">重复笔画</div>
-                <div @click="handleNext">一笔一划</div>
-            </div>
+                <view class="input-wrapper surface-inset">
+                    <input
+                        v-model="sentenceInput"
+                        class="sentence-input"
+                        type="text"
+                        placeholder="例如：妈妈我爱你"
+                        confirm-type="done"
+                        @confirm="handleGenerate"
+                        @change="handleGenerate"
+                    />
+                    <view
+                        v-if="sentenceInput"
+                        class="btn-clear"
+                        @click="clearInput"
+                    ></view>
+                    <view
+                        class="btn-create pressable"
+                        @click="handleGenerate"
+                    >
+                        生成
+                    </view>
+                </view>
 
-            <div class="btns">
-                <div
-                    class="btn-start test"
-                    @click="startTest"
+                <view
+                    v-if="history.length"
+                    class="history-row"
                 >
-                    笔画测试
-                </div>
-                <div
-                    class="btn-start"
-                    @click="startAnimation"
-                >
-                    笔画演示
-                </div>
-            </div>
-        </div>
-    </div>
+                    <text class="history-label">最近写过</text>
+                    <scroll-view
+                        class="history-scroll"
+                        scroll-x
+                        enable-flex
+                    >
+                        <view class="history-list">
+                            <view
+                                v-for="item in history"
+                                :key="item"
+                                class="history-item pressable"
+                                @click="handleHistoryClick(item)"
+                            >
+                                {{ item }}
+                            </view>
+                        </view>
+                    </scroll-view>
+                </view>
+            </view>
+
+            <view
+                v-if="canStart"
+                class="sentence-panel surface-card"
+            >
+                <view class="sentence-meta">
+                    <text class="sentence-meta__label">句子进度</text>
+                    <text class="sentence-meta__value">
+                        {{ completedCount }} / {{ chars.length }}
+                    </text>
+                </view>
+
+                <view class="sentence-strip">
+                    <view
+                        v-for="(char, index) in chars"
+                        :key="`${char}-${index}`"
+                        class="sentence-char pressable"
+                        :class="{
+                            active: index === currentIndex,
+                            done: completedIndexes.has(index),
+                        }"
+                        @click="selectIndex(index)"
+                    >
+                        <text>{{ char }}</text>
+                        <text
+                            v-if="completedIndexes.has(index)"
+                            class="char-check"
+                        >
+                            ✓
+                        </text>
+                    </view>
+                </view>
+            </view>
+
+            <view class="writing-panel surface-card">
+                <view class="stage-heading">
+                    <view>
+                        <text class="stage-kicker">小朋友写字</text>
+                        <text class="stage-title">第 {{ progressText }} 个字</text>
+                    </view>
+                    <view
+                        v-if="canStart"
+                        class="stage-badge"
+                    >
+                        {{ currentChar }}
+                    </view>
+                </view>
+
+                <view class="word-wrapper">
+                    <image
+                        src="https://smallyangy.github.io/myImgs/docImgs/202510100851204.png"
+                        class="btn-switch img-left pressable"
+                        :class="{ disabled: !canStart }"
+                        mode="aspectFit"
+                        @click="handlePrev"
+                    ></image>
+
+                    <view class="writer-card">
+                        <div id="character-target-div"></div>
+                        <view
+                            v-if="!canStart"
+                            class="writer-empty"
+                        >
+                            <text>先输入一句话</text>
+                        </view>
+                    </view>
+
+                    <image
+                        src="https://smallyangy.github.io/myImgs/docImgs/202510100851204.png"
+                        class="btn-switch img-right pressable"
+                        :class="{ disabled: !canStart }"
+                        mode="aspectFit"
+                        @click="handleNextChar"
+                    ></image>
+                </view>
+
+                <view class="primary-actions">
+                    <view
+                        class="btn-reset pressable"
+                        :class="{ disabled: !canStart }"
+                        @click="resetSentenceProgress"
+                    >
+                        <image
+                            :src="actionIconMap.reset"
+                            class="action-icon"
+                            mode="aspectFit"
+                        ></image>
+                        重新开始
+                    </view>
+                    <view
+                        class="btn-finish pressable"
+                        :class="{ disabled: !canStart }"
+                        @click="handleCurrentDone"
+                    >
+                        <image
+                            :src="actionIconMap.finish"
+                            class="action-icon"
+                            mode="aspectFit"
+                        ></image>
+                        写好了
+                    </view>
+                </view>
+
+                <view class="tool-grid">
+                    <view
+                        class="tool-btn pressable"
+                        :class="{ disabled: !canStart }"
+                        @click="startAnimation"
+                    >
+                        <image
+                            :src="actionIconMap.demo"
+                            class="action-icon"
+                            mode="aspectFit"
+                        ></image>
+                        笔画演示
+                    </view>
+                    <view
+                        class="tool-btn pressable"
+                        :class="{ disabled: !canStart }"
+                        @click="handleStrokeNext"
+                    >
+                        <image
+                            :src="actionIconMap.step"
+                            class="action-icon"
+                            mode="aspectFit"
+                        ></image>
+                        一笔一划
+                    </view>
+                    <view
+                        class="tool-btn pressable"
+                        :class="{ disabled: !canStart }"
+                        @click="startTest"
+                    >
+                        <image
+                            :src="actionIconMap.quiz"
+                            class="action-icon"
+                            mode="aspectFit"
+                        ></image>
+                        笔画测试
+                    </view>
+                    <view
+                        class="tool-btn pressable"
+                        :class="{ disabled: !canStart }"
+                        @click="handleRePlay"
+                    >
+                        <image
+                            :src="actionIconMap.replay"
+                            class="action-icon"
+                            mode="aspectFit"
+                        ></image>
+                        重复笔画
+                    </view>
+                </view>
+            </view>
+
+            <view
+                v-if="isComplete"
+                class="complete-panel surface-card"
+            >
+                <text class="complete-title">整句话写完啦</text>
+                <text class="complete-sentence">{{ sentence }}</text>
+            </view>
+        </view>
+    </view>
 </template>
 
 <script setup lang="ts">
     import HanziWriter from 'hanzi-writer';
-    import { onMounted } from 'vue';
-    import { ref } from 'vue';
     import axios from 'axios';
+    import { nextTick, onMounted, ref, watch } from 'vue';
     import { hanziDB } from './storage';
-    import { Right } from '@icon-park/vue-next';
+    import { useSentenceWriting } from './useSentenceWriting';
+    import { WORD_ACTION_BUTTONS, type WordActionId } from './wordActionButtons';
 
+    const HISTORY_STORAGE_KEY = 'wordSentenceHistory';
+    const actionIconMap = WORD_ACTION_BUTTONS.reduce(
+        (map, item) => {
+            map[item.id] = item.icon;
+            return map;
+        },
+        {} as Record<WordActionId, string>,
+    );
+
+    const getStoredHistory = () => {
+        try {
+            const saved = uni.getStorageSync(HISTORY_STORAGE_KEY);
+            return Array.isArray(saved) ? saved : [];
+        } catch (error) {
+            console.log(error);
+            return [];
+        }
+    };
+
+    const sentenceInput = ref('');
     const writer = ref<any>(null);
-    const text = ref('');
-    const textIndex = ref(0);
-    const textLength = ref(0);
     const wordSize = ref(uni.upx2px(400));
     const isDraw = ref(false);
+    const animationLoading = ref(false);
+    let wordDrawStep = -1;
+
+    const {
+        sentence,
+        chars,
+        currentIndex,
+        completedIndexes,
+        history,
+        currentChar,
+        progressText,
+        completedCount,
+        isComplete,
+        canStart,
+        setSentence,
+        clearSentence,
+        goPrev,
+        goNext,
+        setCurrentIndex,
+        markCurrentComplete,
+        resetProgress,
+        loadFromHistory,
+    } = useSentenceWriting({ initialHistory: getStoredHistory() });
+
+    watch(
+        history,
+        nextHistory => {
+            uni.setStorageSync(HISTORY_STORAGE_KEY, nextHistory);
+        },
+        { deep: true },
+    );
+
+    watch(currentChar, () => {
+        nextTick(drawCurrentCharacter);
+    });
 
     onMounted(async () => {
         uni.showLoading({
@@ -89,28 +292,19 @@
             mask: true,
         });
         try {
-            // 检查是否已有完整字库标记
             const hasCompleteLibrary = await hanziDB.get('hasCompleteLibrary');
             if (hasCompleteLibrary) {
-                // 已缓存完整字库，无需再次下载
                 initWriter();
             } else {
                 const [res1, res2] = await Promise.all([
-                    // 缺失字库
                     axios.get('https://smallyangy.github.io/myImgs/docImgs/202510100856450.json'),
-                    // 所有字库 https://smallyangy.github.io/myImgs/docImgs/202510100857464.json
                     axios.get(
-                        // 备份地址：'https://smallyangy.github.io/myImgs/docImgs/202510100857464.json',
                         'https://imgcdn.huanjutang.com/internal/file/20250925/d3ags3uthvulbl9ptg0g.json',
                     ),
                 ]);
-                // 存储字库
                 const fullDictionary = { ...res1.data, ...res2.data };
-                // 批量存储到IndexedDB
                 await hanziDB.bulkSetChars(fullDictionary);
-                // 设置完整字库标记
                 await hanziDB.set('hasCompleteLibrary', true);
-                // 初始化hanzi-writer
                 initWriter();
             }
         } catch (err) {
@@ -121,9 +315,8 @@
         }
     });
 
-    // 初始化hanzi-writer
     const initWriter = () => {
-        writer.value = HanziWriter.create('character-target-div', text.value, {
+        writer.value = HanziWriter.create('character-target-div', currentChar.value, {
             width: wordSize.value,
             height: wordSize.value,
             padding: 5,
@@ -131,17 +324,14 @@
             strokeAnimationSpeed: 1,
             delayBetweenStrokes: 500,
             showOutline: true,
-            // 重写加载字库方法
             charDataLoader: async char => {
                 if (!char) return;
 
-                // 从缓存获取汉字数据
                 const cachedData = await hanziDB.getChar(char);
-
                 if (cachedData) {
                     return cachedData;
                 }
-                // 缓存未命中时从网络获取
+
                 uni.showLoading({
                     title: '检索中',
                     mask: true,
@@ -150,6 +340,7 @@
                     const res = await axios.get(
                         `https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0/${char}.json`,
                     );
+                    await hanziDB.setChar(char, res.data);
                     return res.data;
                 } catch (err) {
                     uni.showToast({
@@ -162,79 +353,94 @@
                 }
             },
         });
-        uni.showToast({
-            title: '字库初始化完成',
-            icon: 'none',
-        });
-        console.log(writer.value);
+        drawCurrentCharacter();
     };
 
-    // 更新句子
-    const updateWords = () => {
-        // 校验是否为汉字
-        if (!text.value || !/^[\u4e00-\u9fa5]+$/.test(text.value)) {
+    const drawCurrentCharacter = () => {
+        if (!writer.value) return;
+        wordDrawStep = -1;
+        const char = currentChar.value;
+        if (!char) {
+            isDraw.value = false;
+            return;
+        }
+        writer.value.setCharacter(char);
+        writer.value.showCharacter();
+        isDraw.value = true;
+    };
+
+    const handleGenerate = () => {
+        const ok = setSentence(sentenceInput.value);
+        if (!ok) {
             uni.showToast({
                 title: '请输入汉字',
                 icon: 'none',
             });
             return;
         }
-
-        textIndex.value = 1;
-        textLength.value = text.value.length;
-        drawWord();
+        sentenceInput.value = sentence.value;
+        nextTick(drawCurrentCharacter);
     };
 
-    // 清除输入内容
-    const clearText = () => {
-        text.value = '';
-        textIndex.value = 0;
-        textLength.value = 0;
-        drawWord();
+    const clearInput = () => {
+        sentenceInput.value = '';
+        clearSentence();
+        isDraw.value = false;
     };
 
-    const drawWord = () => {
-        wordDrawStep = -1;
-        writer.value.setCharacter(text.value[textIndex.value - 1]);
-        writer.value.showCharacter();
-        isDraw.value = true;
+    const handleHistoryClick = (item: string) => {
+        sentenceInput.value = item;
+        loadFromHistory(item);
+        nextTick(drawCurrentCharacter);
+    };
+
+    const selectIndex = (index: number) => {
+        setCurrentIndex(index);
     };
 
     const handlePrev = () => {
-        if (textIndex.value > 1) {
-            textIndex.value -= 1;
-        } else {
-            // 循环
-            textIndex.value = textLength.value;
-        }
-        drawWord();
+        goPrev();
     };
-    const handelNext = () => {
-        if (textIndex.value < textLength.value) {
-            textIndex.value += 1;
-        } else {
-            // 循环
-            textIndex.value = 1;
-        }
-        drawWord();
+
+    const handleNextChar = () => {
+        goNext();
     };
-    const validCondition = () => {
-        if (!writer.value._char) {
+
+    const handleCurrentDone = () => {
+        if (!validCondition()) return;
+        markCurrentComplete();
+        if (isComplete.value) {
             uni.showToast({
-                title: '请先生成汉字',
+                title: '整句话写完啦',
+                icon: 'none',
+            });
+        }
+    };
+
+    const resetSentenceProgress = () => {
+        if (!canStart.value) return;
+        resetProgress();
+        nextTick(drawCurrentCharacter);
+    };
+
+    const validCondition = () => {
+        if (!writer.value || !currentChar.value) {
+            uni.showToast({
+                title: '请先生成句子',
                 icon: 'none',
             });
             return false;
-        } else {
-            return true;
         }
+        return true;
     };
+
     const startAnimation = () => {
         if (validCondition()) {
             wordDrawStep = -1;
             writer.value.animateCharacter();
         }
     };
+
     const startTest = () => {
         if (validCondition()) {
             wordDrawStep = -1;
@@ -242,294 +448,578 @@
         }
     };
 
-    let wordDrawStep = -1;
-    const animationLoading = ref(false);
-    const handleNext = () => {
-        console.log(writer.value);
-        if (validCondition() && !animationLoading.value) {
-            if (wordDrawStep === writer.value._character.strokes.length - 1) {
-                wordDrawStep = -1;
-            }
-            wordDrawStep += 1;
-            animationLoading.value = true;
-            if (wordDrawStep === 0) {
-                writer.value.hideCharacter();
-            }
-            writer.value.animateStroke(wordDrawStep).then(() => {
-                animationLoading.value = false;
+    const handleStrokeNext = () => {
+        if (!validCondition() || animationLoading.value) return;
+
+        const strokeCount = writer.value?._character?.strokes?.length ?? 0;
+        if (!strokeCount) {
+            uni.showToast({
+                title: '笔画还没加载好',
+                icon: 'none',
             });
+            return;
         }
+
+        if (wordDrawStep === strokeCount - 1) {
+            wordDrawStep = -1;
+        }
+        wordDrawStep += 1;
+        animationLoading.value = true;
+        if (wordDrawStep === 0) {
+            writer.value.hideCharacter();
+        }
+        writer.value.animateStroke(wordDrawStep).then(() => {
+            animationLoading.value = false;
+        });
     };
+
     const handleRePlay = () => {
-        if (validCondition() && !animationLoading.value) {
-            animationLoading.value = true;
-            writer.value.animateStroke(wordDrawStep).then(() => {
-                animationLoading.value = false;
+        if (!validCondition() || animationLoading.value) return;
+        if (wordDrawStep < 0) {
+            uni.showToast({
+                title: '先点一笔一划',
+                icon: 'none',
             });
+            return;
         }
+
+        animationLoading.value = true;
+        writer.value.animateStroke(wordDrawStep).then(() => {
+            animationLoading.value = false;
+        });
     };
 </script>
 
 <style lang="scss">
-    // Claymorphism 主题色 — 与首页统一
     $primary: #ff85a1;
-    $primary-dark: #c25a70;
+    $primary-dark: #a7435d;
+    $primary-soft: #ffe4eb;
     $secondary: #ffbdc8;
-    $bg: #fff0f3;
-    $bg-end: #ffe4ec;
-    $text-main: #3d1a26;
-    $green: #6ec89b;
-    $green-dark: #3da06a;
-    $blue: #7eb8e0;
-    $blue-dark: #4a8fc0;
+    $bg: #fff2f6;
+    $bg-end: #e9f6ff;
+    $surface: #fff;
+    $text-main: #321420;
+    $text-sub: #7a4c5c;
+    $green: #65c98e;
+    $green-dark: #24764a;
+    $blue: #75b7ee;
+    $blue-dark: #27689c;
+    $yellow: #ffd36a;
+    $yellow-soft: #fff7dc;
 
     .page {
-        padding: 32rpx;
-        padding-top: 100rpx;
         min-height: 100vh;
-        background: linear-gradient(160deg, $bg 0%, $bg-end 100%);
+        padding: 28rpx 24rpx 48rpx;
+        background:
+            linear-gradient(180deg, rgb(255 255 255 / 0.62), rgb(255 255 255 / 0)),
+            linear-gradient(155deg, $bg 0%, $bg-end 100%);
         box-sizing: border-box;
         touch-action: manipulation;
+        overscroll-behavior: contain;
+    }
+
+    .page-shell {
+        width: 100%;
+        max-width: 760rpx;
+        margin: 0 auto;
+    }
+
+    .surface-card {
+        background: rgb(255 255 255 / 0.94);
+        border: 3rpx solid rgb(255 255 255 / 0.86);
+        border-radius: 28rpx;
+        box-shadow:
+            inset 0 -4rpx 0 rgb(255 189 200 / 0.58),
+            0 12rpx 28rpx rgb(39 104 156 / 0.12);
+    }
+
+    .surface-inset {
+        background: #fff;
+        border: 3rpx solid rgb(255 189 200 / 0.88);
+        box-shadow: inset 0 3rpx 8rpx rgb(167 67 93 / 0.08);
+    }
+
+    .pressable {
+        cursor: pointer;
+        transition:
+            transform 180ms ease-out,
+            box-shadow 180ms ease-out,
+            border-color 180ms ease-out,
+            background-color 180ms ease-out;
+    }
+
+    .parent-panel {
+        padding: 24rpx;
+    }
+
+    .panel-heading {
+        display: flex;
+        flex-direction: column;
+        gap: 4rpx;
+        margin-bottom: 20rpx;
+    }
+
+    .panel-kicker,
+    .stage-kicker {
+        color: $primary-dark;
+        font-size: 22rpx;
+        font-weight: 800;
+        line-height: 1.3;
+    }
+
+    .panel-title,
+    .stage-title {
+        color: $text-main;
+        font-size: 38rpx;
+        font-weight: 900;
+        line-height: 1.22;
+    }
+
+    .input-wrapper {
+        display: flex;
+        align-items: center;
+        gap: 14rpx;
+        position: relative;
+        min-height: 92rpx;
+        border-radius: 24rpx;
+        padding: 0 10rpx 0 20rpx;
+        box-sizing: border-box;
+    }
+
+    .sentence-input {
+        height: 86rpx;
+        min-width: 0;
+        flex: 1;
+        padding: 0 72rpx 0 0;
+        background-color: transparent;
+        border: 0;
+        color: $text-main;
+        font-size: 32rpx;
+        line-height: 1.4;
+        box-sizing: border-box;
+    }
+
+    .btn-clear {
+        background: url('https://smallyangy.github.io/myImgs/docImgs/202510100906037.png') no-repeat
+            center center / 58% 58%;
+        position: absolute;
+        top: 50%;
+        right: 136rpx;
+        transform: translateY(-50%);
+        width: 72rpx;
+        height: 72rpx;
+        cursor: pointer;
+    }
+
+    .btn-create {
+        height: 72rpx;
+        min-width: 108rpx;
+        padding: 0 26rpx;
+        border-radius: 20rpx;
+        background: linear-gradient(145deg, $primary 0%, $primary-dark 100%);
+        color: #fff;
+        font-size: 28rpx;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow:
+            inset 0 3rpx 6rpx rgb(255 255 255 / 0.3),
+            inset 0 -3rpx 6rpx rgb(97 30 48 / 0.14),
+            0 8rpx 18rpx rgb(167 67 93 / 0.28);
+    }
+
+    .history-row {
+        margin-top: 20rpx;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12rpx;
+        min-width: 0;
+    }
+
+    .history-label {
+        color: $text-sub;
+        font-size: 24rpx;
+        font-weight: 700;
+        line-height: 1.2;
+    }
+
+    .history-scroll {
+        width: 100%;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .history-list {
+        display: inline-flex;
+        gap: 12rpx;
+        min-width: max-content;
+    }
+
+    .history-item {
+        display: inline-flex;
+        align-items: center;
+        max-width: 430rpx;
+        min-height: 56rpx;
+        padding: 0 20rpx;
+        border-radius: 18rpx;
+        background: #eef7ff;
+        border: 2rpx solid rgb(117 183 238 / 0.45);
+        color: $blue-dark;
+        font-size: 24rpx;
+        font-weight: 700;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        box-sizing: border-box;
+    }
+
+    .sentence-panel {
+        margin-top: 20rpx;
+        padding: 22rpx;
+        background: linear-gradient(180deg, #fff 0%, #f7fbff 100%);
+    }
+
+    .sentence-meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 18rpx;
+        margin-bottom: 18rpx;
+    }
+
+    .sentence-meta__label {
+        color: $blue-dark;
+        font-size: 24rpx;
+        font-weight: 800;
+    }
+
+    .sentence-meta__value {
+        min-width: 96rpx;
+        height: 44rpx;
+        padding: 0 16rpx;
+        border-radius: 999rpx;
+        background: #e8f4ff;
+        color: $blue-dark;
+        font-size: 24rpx;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 2rpx solid rgb(117 183 238 / 0.4);
+        box-sizing: border-box;
+    }
+
+    .sentence-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14rpx;
+    }
+
+    .sentence-char {
+        width: 66rpx;
+        height: 74rpx;
+        border-radius: 18rpx;
+        background: $surface;
+        border: 3rpx solid #dfeaf5;
+        color: $text-main;
+        font-size: 36rpx;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        box-sizing: border-box;
+        box-shadow:
+            inset 0 -3rpx 0 #e7eef7,
+            0 4rpx 10rpx rgb(39 104 156 / 0.08);
+    }
+
+    .sentence-char.active {
+        border-color: $primary;
+        background: #fff8fa;
+        box-shadow:
+            inset 0 -3rpx 0 $secondary,
+            0 8rpx 18rpx rgb(255 133 161 / 0.22);
+    }
+
+    .sentence-char.done {
+        border-color: $green;
+        background: #f0fff6;
+        color: $green-dark;
+        box-shadow:
+            inset 0 -3rpx 0 rgb(101 201 142 / 0.24),
+            0 4rpx 10rpx rgb(36 118 74 / 0.1);
+    }
+
+    .char-check {
+        position: absolute;
+        right: -8rpx;
+        top: -10rpx;
+        width: 30rpx;
+        height: 30rpx;
+        border-radius: 50%;
+        background: $green;
+        border: 2rpx solid #fff;
+        color: #fff;
+        font-size: 18rpx;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+    }
+
+    .writing-panel {
+        margin-top: 20rpx;
+        padding: 24rpx 18rpx 28rpx;
+        background: linear-gradient(180deg, #fff 0%, #fff8fb 100%);
+    }
+
+    .stage-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18rpx;
+        padding: 0 8rpx 20rpx;
+    }
+
+    .stage-heading > view:first-child {
+        display: flex;
+        flex-direction: column;
+        gap: 2rpx;
+    }
+
+    .stage-badge {
+        width: 76rpx;
+        height: 76rpx;
+        border-radius: 22rpx;
+        background: $yellow-soft;
+        border: 3rpx solid rgb(255 211 106 / 0.9);
+        color: $text-main;
+        font-size: 44rpx;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow:
+            inset 0 -3rpx 0 rgb(255 211 106 / 0.5),
+            0 6rpx 14rpx rgb(138 101 48 / 0.12);
+        box-sizing: border-box;
+    }
+
+    .word-wrapper {
+        display: grid;
+        grid-template-columns: 80rpx minmax(0, 420rpx) 80rpx;
+        align-items: center;
+        justify-content: center;
+        gap: 14rpx;
+    }
+
+    .btn-switch {
+        width: 56rpx;
+        height: 56rpx;
+        opacity: 0.92;
+        display: block;
+        background-color: #fff;
+        border-radius: 20rpx;
+        border: 3rpx solid $secondary;
+        padding: 12rpx;
+        box-shadow:
+            inset 0 -3rpx 0 rgb(255 189 200 / 0.7),
+            0 5rpx 12rpx rgb(255 133 161 / 0.16);
+        box-sizing: content-box;
+    }
+
+    .btn-switch.img-left {
+        transform: rotate(180deg);
+    }
+
+    .btn-switch.disabled,
+    .btn-finish.disabled,
+    .btn-reset.disabled,
+    .tool-btn.disabled {
+        opacity: 0.35;
+        pointer-events: none;
+    }
+
+    .writer-card {
+        position: relative;
+        width: 420rpx;
+        height: 420rpx;
+        border-radius: 30rpx;
+        padding: 10rpx;
+        background: linear-gradient(145deg, #ffe9ef 0%, #eef8ff 100%);
+        box-shadow:
+            inset 0 4rpx 10rpx rgb(255 255 255 / 0.85),
+            0 12rpx 26rpx rgb(167 67 93 / 0.14);
+        box-sizing: border-box;
     }
 
     #character-target-div {
-        border: 4rpx dashed $secondary;
         width: 400rpx;
         height: 400rpx;
-        background-color: #fff;
         border-radius: 24rpx;
-        box-shadow:
-            inset 0 2rpx 6rpx rgb(255 189 200 / 0.2),
-            0 6rpx 20rpx rgb(255 133 161 / 0.15);
+        border: 4rpx dashed rgb(255 133 161 / 0.65);
+        background-color: $surface;
+        box-shadow: inset 0 3rpx 8rpx rgb(167 67 93 / 0.08);
+        box-sizing: border-box;
 
         svg {
             display: block;
         }
     }
 
-    .word-wrapper {
+    .writer-empty {
+        position: absolute;
+        inset: 10rpx;
         display: flex;
         align-items: center;
         justify-content: center;
-        position: relative;
-        gap: 32rpx;
-        margin-bottom: 40rpx;
-
-        .btn-switch {
-            width: 60rpx;
-            height: 60rpx;
-            opacity: 0.85;
-            display: block;
-            background-color: #fff;
-            border-radius: 20rpx;
-            border: 3rpx solid $secondary;
-            padding: 16rpx;
-            box-shadow:
-                inset 0 -2rpx 0 $secondary,
-                0 4rpx 10rpx rgb(255 133 161 / 0.15);
-            transition: all 0.2s ease-out;
-            cursor: pointer;
-
-            &.img-left {
-                transform: rotate(180deg);
-            }
-
-            &.disabled {
-                opacity: 0.2;
-                pointer-events: none;
-            }
-
-            &:active {
-                transform: scale(0.92);
-
-                &.img-left {
-                    transform: rotate(180deg) scale(0.92);
-                }
-            }
-        }
-    }
-
-    .count-wrapper {
+        color: $text-sub;
         font-size: 28rpx;
-        color: $primary-dark;
-        text-align: center;
-        font-weight: 600;
-        margin-bottom: 40rpx;
-        background: #fff;
-        display: inline-block;
-        padding: 10rpx 28rpx;
+        font-weight: 800;
+        background: rgb(255 255 255 / 0.82);
         border-radius: 24rpx;
-        border: 3rpx solid $secondary;
-        box-shadow:
-            inset 0 -2rpx 0 $secondary,
-            0 4rpx 10rpx rgb(255 133 161 / 0.12);
-        position: relative;
-        left: 50%;
-        transform: translateX(-50%);
     }
 
-    .operate {
-        margin-top: 40rpx;
+    .primary-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14rpx;
+        margin-top: 18rpx;
     }
 
-    .input-wrapper {
+    .btn-finish,
+    .btn-reset,
+    .tool-btn {
+        min-height: 86rpx;
+        border-radius: 22rpx;
         display: flex;
+        flex-direction: row;
         align-items: center;
         justify-content: center;
-        font-size: 32rpx;
-        gap: 20rpx;
-        color: $text-main;
-        position: relative;
-        margin-bottom: 48rpx;
-
-        .word-input {
-            border: 3rpx solid $secondary;
-            border-radius: 20rpx;
-            padding: 0 20rpx;
-            height: 84rpx;
-            box-sizing: border-box;
-            flex: 1;
-            font-size: 28rpx;
-            background-color: #fff;
-            transition: all 0.2s ease-out;
-            outline: none;
-            box-shadow: inset 0 2rpx 4rpx rgb(255 189 200 / 0.15);
-
-            &:focus {
-                border-color: $primary;
-                box-shadow:
-                    inset 0 2rpx 4rpx rgb(255 133 161 / 0.1),
-                    0 0 0 6rpx rgb(255 133 161 / 0.08);
-            }
-        }
-
-        .btn-clear {
-            background: url('https://smallyangy.github.io/myImgs/docImgs/202510100906037.png')
-                no-repeat center center / 60% 60%;
-            position: absolute;
-            top: 50%;
-            transform: translateY(-50%);
-            right: 140rpx;
-            width: 80rpx;
-            height: 80rpx;
-            cursor: pointer;
-            transition: all 0.2s ease-out;
-
-            &:active {
-                transform: translateY(-50%) scale(0.9);
-            }
-        }
-
-        .btn-create {
-            font-size: 28rpx;
-            background: linear-gradient(145deg, $primary 0%, $primary-dark 100%);
-            height: 84rpx;
-            border-radius: 20rpx;
-            border: 3rpx solid rgb(255 255 255 / 0.5);
-            color: #fff;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0 36rpx;
-            font-weight: 700;
-            box-shadow:
-                inset 0 2rpx 4rpx rgb(255 255 255 / 0.3),
-                0 6rpx 16rpx rgb(194 90 112 / 0.3);
-            transition: all 0.2s ease-out;
-            cursor: pointer;
-
-            &:active {
-                transform: scale(0.95) translateY(2rpx);
-                box-shadow:
-                    inset 0 2rpx 4rpx rgb(255 255 255 / 0.2),
-                    0 3rpx 8rpx rgb(194 90 112 / 0.2);
-            }
-        }
+        gap: 12rpx;
+        font-size: 26rpx;
+        font-weight: 900;
+        box-sizing: border-box;
+        text-align: center;
+        line-height: 1.2;
     }
 
-    .middle-btns {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 32rpx;
-        margin-top: 48rpx;
-        margin-bottom: 64rpx;
-
-        div {
-            font-size: 28rpx;
-            background: #fff;
-            border: 3rpx solid $secondary;
-            padding: 22rpx 44rpx;
-            border-radius: 24rpx;
-            color: $primary-dark;
-            font-weight: 600;
-            cursor: pointer;
-            box-shadow:
-                inset 0 -3rpx 0 $secondary,
-                0 4rpx 12rpx rgb(255 133 161 / 0.15);
-            transition: all 0.2s ease-out;
-
-            &:active {
-                transform: scale(0.95) translateY(2rpx);
-                box-shadow:
-                    inset 0 -1rpx 0 $secondary,
-                    0 2rpx 6rpx rgb(255 133 161 / 0.1);
-            }
-        }
-    }
-
-    .btns {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        gap: 64rpx;
-        margin-top: 48rpx;
-    }
-
-    // Claymorphism 圆形按钮
-    .btn-start {
-        font-size: 32rpx;
-        font-weight: 700;
-        width: 200rpx;
-        height: 200rpx;
-        border-radius: 50%;
-        background: linear-gradient(145deg, #ffb0c0 0%, $primary 100%);
-        border: 4rpx solid rgb(255 255 255 / 0.6);
-        display: flex;
-        justify-content: center;
-        align-items: center;
+    .btn-finish {
         color: #fff;
-        letter-spacing: 2rpx;
-        text-shadow: 0 2rpx 0 rgb(194 90 112 / 0.3);
+        background: linear-gradient(145deg, $green 0%, $green-dark 100%);
         box-shadow:
-            inset 0 4rpx 8rpx rgb(255 255 255 / 0.35),
-            inset 0 -4rpx 8rpx rgb(194 90 112 / 0.2),
-            0 8rpx 24rpx rgb(255 133 161 / 0.35);
-        cursor: pointer;
-        transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+            inset 0 3rpx 6rpx rgb(255 255 255 / 0.28),
+            inset 0 -3rpx 6rpx rgb(20 92 53 / 0.18),
+            0 8rpx 18rpx rgb(36 118 74 / 0.24);
+    }
 
-        &.test {
-            background: linear-gradient(145deg, #a0e8c0 0%, $green 100%);
-            text-shadow: 0 2rpx 0 rgb(61 160 106 / 0.3);
-            box-shadow:
-                inset 0 4rpx 8rpx rgb(255 255 255 / 0.35),
-                inset 0 -4rpx 8rpx rgb(61 160 106 / 0.2),
-                0 8rpx 24rpx rgb(110 200 155 / 0.35);
+    .btn-reset {
+        color: $blue-dark;
+        background: #eef7ff;
+        border: 3rpx solid rgb(117 183 238 / 0.5);
+        box-shadow: inset 0 -3rpx 0 rgb(117 183 238 / 0.2);
+    }
+
+    .tool-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14rpx;
+        margin-top: 16rpx;
+    }
+
+    .tool-btn {
+        min-height: 78rpx;
+        background: #fff;
+        border: 3rpx solid rgb(255 189 200 / 0.75);
+        color: $primary-dark;
+        font-size: 24rpx;
+        box-shadow:
+            inset 0 -3rpx 0 rgb(255 189 200 / 0.45),
+            0 4rpx 10rpx rgb(255 133 161 / 0.1);
+    }
+
+    .action-icon {
+        width: 46rpx;
+        height: 46rpx;
+        display: block;
+        border-radius: 14rpx;
+        flex-shrink: 0;
+        box-shadow: 0 3rpx 8rpx rgb(50 20 32 / 0.08);
+    }
+
+    .action-icon--primary {
+        width: 54rpx;
+        height: 54rpx;
+    }
+
+    .complete-panel {
+        margin-top: 20rpx;
+        padding: 28rpx;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12rpx;
+        background: linear-gradient(180deg, #f4fff8 0%, #e9fff2 100%);
+        border-color: rgb(101 201 142 / 0.5);
+        box-shadow:
+            inset 0 -4rpx 0 rgb(101 201 142 / 0.22),
+            0 10rpx 22rpx rgb(36 118 74 / 0.12);
+    }
+
+    .complete-title {
+        color: $green-dark;
+        font-size: 32rpx;
+        font-weight: 900;
+    }
+
+    .complete-sentence {
+        color: $text-main;
+        font-size: 34rpx;
+        font-weight: 900;
+        text-align: center;
+        line-height: 1.5;
+        word-break: break-all;
+    }
+
+    .pressable:active {
+        transform: scale(0.97);
+    }
+
+    .btn-switch.img-left:active {
+        transform: rotate(180deg) scale(0.97);
+    }
+
+    .sentence-char:active,
+    .history-item:active,
+    .tool-btn:active,
+    .btn-reset:active {
+        box-shadow: none;
+    }
+
+    @media (max-width: 380px) {
+        .word-wrapper {
+            grid-template-columns: 68rpx minmax(0, 420rpx) 68rpx;
+            gap: 10rpx;
         }
 
-        &:active {
-            transform: scale(0.93) translateY(2rpx);
-            box-shadow:
-                inset 0 2rpx 4rpx rgb(255 255 255 / 0.2),
-                inset 0 -2rpx 4rpx rgb(194 90 112 / 0.15),
-                0 4rpx 12rpx rgb(255 133 161 / 0.2);
+        .current-card {
+            width: 460rpx;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .pressable {
+            transition: none;
         }
 
-        &.test:active {
-            box-shadow:
-                inset 0 2rpx 4rpx rgb(255 255 255 / 0.2),
-                inset 0 -2rpx 4rpx rgb(61 160 106 / 0.15),
-                0 4rpx 12rpx rgb(110 200 155 / 0.2);
+        .pressable:active,
+        .btn-switch.img-left:active {
+            transform: none;
         }
     }
 </style>
