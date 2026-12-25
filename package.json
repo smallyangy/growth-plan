@@ -67,6 +67,7 @@
     "hanzi-writer": "^3.7.3",
     "mockjs": "^1.1.0",
     "pinia": "^2.3.1",
+    "pinyin-pro": "^3.29.5",
     "urijs": "^1.19.11",
     "vant": "^4.9.21",
     "vconsole": "^3.15.1",

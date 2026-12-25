@@ -101,17 +101,48 @@
                     </view>
                 </view>
 
+                <view class="pinyin-row">
+                    <view
+                        ref="pinyinSlideRef"
+                        class="pinyin-slide"
+                    >
+                        <text class="pinyin-text">{{ currentPinyin }}</text>
+                    </view>
+                </view>
+
                 <view class="word-wrapper">
-                    <image
-                        src="https://smallyangy.github.io/myImgs/docImgs/202510100851204.png"
-                        class="btn-switch img-left pressable"
-                        :class="{ disabled: !canStart }"
-                        mode="aspectFit"
+                    <view
+                        class="neighbor-card pressable"
+                        :class="{ 'is-empty': !neighborChars.prev }"
+                        :aria-label="neighborChars.prev ? `上一个字：${neighborChars.prev}` : ''"
                         @click="handlePrev"
-                    ></image>
+                    >
+                        <Transition
+                            :name="neighborTransitionName"
+                            mode="out-in"
+                        >
+                            <view
+                                v-if="neighborChars.prev"
+                                :key="`prev-${currentIndex}`"
+                                class="neighbor-slide"
+                            >
+                                <text class="neighbor-char">{{ neighborChars.prev }}</text>
+                                <image
+                                    class="neighbor-arrow is-left"
+                                    :src="switchIcon"
+                                    mode="aspectFit"
+                                ></image>
+                            </view>
+                        </Transition>
+                    </view>
 
                     <view class="writer-card">
-                        <div id="character-target-div"></div>
+                        <view
+                            ref="writerSlideRef"
+                            class="writer-slide"
+                        >
+                            <div id="character-target-div"></div>
+                        </view>
                         <view
                             v-if="!canStart"
                             class="writer-empty"
@@ -120,13 +151,30 @@
                         </view>
                     </view>
 
-                    <image
-                        src="https://smallyangy.github.io/myImgs/docImgs/202510100851204.png"
-                        class="btn-switch img-right pressable"
-                        :class="{ disabled: !canStart }"
-                        mode="aspectFit"
+                    <view
+                        class="neighbor-card pressable"
+                        :class="{ 'is-empty': !neighborChars.next }"
+                        :aria-label="neighborChars.next ? `下一个字：${neighborChars.next}` : ''"
                         @click="handleNextChar"
-                    ></image>
+                    >
+                        <Transition
+                            :name="neighborTransitionName"
+                            mode="out-in"
+                        >
+                            <view
+                                v-if="neighborChars.next"
+                                :key="`next-${currentIndex}`"
+                                class="neighbor-slide"
+                            >
+                                <text class="neighbor-char">{{ neighborChars.next }}</text>
+                                <image
+                                    class="neighbor-arrow"
+                                    :src="switchIcon"
+                                    mode="aspectFit"
+                                ></image>
+                            </view>
+                        </Transition>
+                    </view>
                 </view>
 
                 <view class="primary-actions">
@@ -222,12 +270,21 @@
 <script setup lang="ts">
     import HanziWriter from 'hanzi-writer';
     import axios from 'axios';
-    import { nextTick, onMounted, ref, watch } from 'vue';
+    import { computed, onMounted, ref, watch } from 'vue';
+    import { getSentencePinyin } from './pinyin';
     import { hanziDB } from './storage';
     import { useSentenceWriting } from './useSentenceWriting';
     import { WORD_ACTION_BUTTONS, type WordActionId } from './wordActionButtons';
+    import {
+        getNeighborChars,
+        resolveSlideDirection,
+        type SlideDirection,
+        type SlideIntent,
+    } from './wordCarousel';
 
     const HISTORY_STORAGE_KEY = 'wordSentenceHistory';
+    const SWITCH_LOCK_TIMEOUT = 1500;
+    const switchIcon = 'https://smallyangy.github.io/myImgs/docImgs/202510100851204.png';
     const actionIconMap = WORD_ACTION_BUTTONS.reduce(
         (map, item) => {
             map[item.id] = item.icon;
@@ -251,7 +308,15 @@
     const wordSize = ref(uni.upx2px(400));
     const isDraw = ref(false);
     const animationLoading = ref(false);
+    const pinyinSlideRef = ref<HTMLElement | null>(null);
+    const writerSlideRef = ref<HTMLElement | null>(null);
+    const slideDirection = ref<SlideDirection>(0);
+    const switching = ref(false);
     let wordDrawStep = -1;
+    let pendingDirection: SlideDirection = 0;
+    let switchToken = 0;
+    let switchChain: Promise<unknown> = Promise.resolve();
+    let switchLockTimer: ReturnType<typeof setTimeout> | null = null;
 
     const {
         sentence,
@@ -274,6 +339,16 @@
         loadFromHistory,
     } = useSentenceWriting({ initialHistory: getStoredHistory() });
 
+    // 整句拼音只在句子变化时算一次，切换当前字时只取下标
+    const sentencePinyin = computed(() => getSentencePinyin(sentence.value));
+    const currentPinyin = computed(() => sentencePinyin.value[currentIndex.value] ?? '');
+    const neighborChars = computed(() => getNeighborChars(chars.value, currentIndex.value));
+    const neighborTransitionName = computed(() => {
+        if (slideDirection.value > 0) return 'slide-next';
+        if (slideDirection.value < 0) return 'slide-prev';
+        return 'slide-none';
+    });
+
     watch(
         history,
         nextHistory => {
@@ -282,8 +357,11 @@
         { deep: true },
     );
 
-    watch(currentChar, () => {
-        nextTick(drawCurrentCharacter);
+    // 句子或当前字下标变化时统一重绘；重复字（妈妈）也要触发，所以按下标而不是按字符监听
+    watch([sentence, currentIndex], () => {
+        const direction = pendingDirection;
+        pendingDirection = 0;
+        drawCurrentCharacter(direction);
     });
 
     onMounted(async () => {
@@ -356,20 +434,90 @@
         drawCurrentCharacter();
     };
 
-    const drawCurrentCharacter = () => {
+    const lockSwitch = () => {
+        switching.value = true;
+        if (switchLockTimer) clearTimeout(switchLockTimer);
+        switchLockTimer = setTimeout(() => {
+            switching.value = false;
+            switchLockTimer = null;
+        }, SWITCH_LOCK_TIMEOUT);
+    };
+
+    const unlockSwitch = (token: number) => {
+        if (token !== switchToken) return;
+        switching.value = false;
+        if (switchLockTimer) {
+            clearTimeout(switchLockTimer);
+            switchLockTimer = null;
+        }
+    };
+
+    // uni-app 的 view 在 H5 下可能拿到组件实例而不是 DOM 节点，两种都兼容
+    const resolveElement = (target: unknown): HTMLElement | null => {
+        if (!target) return null;
+        const el = (target as { $el?: unknown }).$el ?? target;
+        return el instanceof HTMLElement ? el : null;
+    };
+
+    const playEnterAnimation = (target: unknown, direction: SlideDirection) => {
+        const el = resolveElement(target);
+        if (!el || !direction) return;
+
+        try {
+            el.classList.remove('slide-enter-next', 'slide-enter-prev');
+            // 读一次布局强制重排，让同一个动画类可以重新播放
+            el.getBoundingClientRect();
+            el.classList.add(direction > 0 ? 'slide-enter-next' : 'slide-enter-prev');
+        } catch (error) {
+            // 动画只是锦上添花，出错也不能影响换字
+            console.log(error);
+        }
+    };
+
+    const drawCurrentCharacter = (direction: SlideDirection = 0) => {
         if (!writer.value) return;
+
         wordDrawStep = -1;
+        animationLoading.value = false;
+        slideDirection.value = direction;
+
         const char = currentChar.value;
         if (!char) {
             isDraw.value = false;
+            switchToken += 1;
+            switching.value = false;
             return;
         }
-        writer.value.setCharacter(char);
-        writer.value.showCharacter();
-        isDraw.value = true;
+
+        const token = ++switchToken;
+        lockSwitch();
+        playEnterAnimation(pinyinSlideRef.value, direction);
+
+        // 串行换字：旧字数据晚到也不会盖掉新字，被更新切换取代的请求直接跳过
+        switchChain = switchChain
+            .catch(() => undefined)
+            .then(() => {
+                if (token !== switchToken) return undefined;
+                return Promise.resolve(writer.value.setCharacter(char)).then(() =>
+                    writer.value.showCharacter(),
+                );
+            })
+            .then(() => {
+                if (token !== switchToken) return;
+                isDraw.value = true;
+                playEnterAnimation(writerSlideRef.value, direction);
+                unlockSwitch(token);
+            })
+            .catch(error => {
+                console.log(error);
+                unlockSwitch(token);
+            });
     };
 
     const handleGenerate = () => {
+        const fromSentence = sentence.value;
+        pendingDirection = 0;
+
         const ok = setSentence(sentenceInput.value);
         if (!ok) {
             uni.showToast({
@@ -379,36 +527,58 @@
             return;
         }
         sentenceInput.value = sentence.value;
-        nextTick(drawCurrentCharacter);
+        if (sentence.value === fromSentence) {
+            drawCurrentCharacter(0);
+        }
     };
 
     const clearInput = () => {
+        pendingDirection = 0;
         sentenceInput.value = '';
         clearSentence();
         isDraw.value = false;
     };
 
     const handleHistoryClick = (item: string) => {
+        const fromSentence = sentence.value;
+        pendingDirection = 0;
         sentenceInput.value = item;
         loadFromHistory(item);
-        nextTick(drawCurrentCharacter);
+        if (sentence.value === fromSentence) {
+            drawCurrentCharacter(0);
+        }
+    };
+
+    // 方向来自点了什么；切换加载期间忽略新的切换，避免连点堆积
+    const runSwitch = (action: () => void, intent: SlideIntent) => {
+        if (switching.value) return false;
+
+        const fromIndex = currentIndex.value;
+        const fromSentence = sentence.value;
+        action();
+        pendingDirection =
+            sentence.value === fromSentence
+                ? resolveSlideDirection(intent, fromIndex, currentIndex.value)
+                : 0;
+        return true;
     };
 
     const selectIndex = (index: number) => {
-        setCurrentIndex(index);
+        if (index === currentIndex.value) return;
+        runSwitch(() => setCurrentIndex(index), 'jump');
     };
 
     const handlePrev = () => {
-        goPrev();
+        runSwitch(goPrev, 'prev');
     };
 
     const handleNextChar = () => {
-        goNext();
+        runSwitch(goNext, 'next');
     };
 
     const handleCurrentDone = () => {
         if (!validCondition()) return;
-        markCurrentComplete();
+        if (!runSwitch(markCurrentComplete, 'next')) return;
         if (isComplete.value) {
             uni.showToast({
                 title: '整句话写完啦',
@@ -419,8 +589,12 @@
 
     const resetSentenceProgress = () => {
         if (!canStart.value) return;
+        const fromIndex = currentIndex.value;
+        pendingDirection = 0;
         resetProgress();
-        nextTick(drawCurrentCharacter);
+        if (currentIndex.value === fromIndex) {
+            drawCurrentCharacter(0);
+        }
     };
 
     const validCondition = () => {
@@ -435,6 +609,7 @@
     };
 
     const startAnimation = () => {
+        if (switching.value) return;
         if (validCondition()) {
             wordDrawStep = -1;
             writer.value.animateCharacter();
@@ -442,6 +617,7 @@
     };
 
     const startTest = () => {
+        if (switching.value) return;
         if (validCondition()) {
             wordDrawStep = -1;
             writer.value.quiz();
@@ -449,6 +625,7 @@
     };
 
     const handleStrokeNext = () => {
+        if (switching.value) return;
         if (!validCondition() || animationLoading.value) return;
 
         const strokeCount = writer.value?._character?.strokes?.length ?? 0;
@@ -474,6 +651,7 @@
     };
 
     const handleRePlay = () => {
+        if (switching.value) return;
         if (!validCondition() || animationLoading.value) return;
         if (wordDrawStep < 0) {
             uni.showToast({
@@ -810,34 +988,85 @@
         box-sizing: border-box;
     }
 
+    .pinyin-row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 92rpx;
+        margin-bottom: 8rpx;
+    }
+
+    .pinyin-slide {
+        display: inline-block;
+    }
+
+    .pinyin-text {
+        color: $text-main;
+        font-size: 64rpx;
+        font-weight: 800;
+        line-height: 1.3;
+        letter-spacing: 2rpx;
+        text-align: center;
+    }
+
     .word-wrapper {
         display: grid;
-        grid-template-columns: 80rpx minmax(0, 420rpx) 80rpx;
+        grid-template-columns: 104rpx minmax(0, 420rpx) 104rpx;
         align-items: center;
         justify-content: center;
         gap: 14rpx;
     }
 
-    .btn-switch {
-        width: 56rpx;
-        height: 56rpx;
-        opacity: 0.92;
-        display: block;
+    .neighbor-card {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 104rpx;
+        min-height: 140rpx;
+        padding: 10rpx 0;
+        border-radius: 22rpx;
         background-color: #fff;
-        border-radius: 20rpx;
         border: 3rpx solid $secondary;
-        padding: 12rpx;
         box-shadow:
             inset 0 -3rpx 0 rgb(255 189 200 / 0.7),
             0 5rpx 12rpx rgb(255 133 161 / 0.16);
-        box-sizing: content-box;
+        box-sizing: border-box;
+        overflow: hidden;
     }
 
-    .btn-switch.img-left {
+    .neighbor-card.is-empty {
+        visibility: hidden;
+    }
+
+    .neighbor-slide {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6rpx;
+    }
+
+    .neighbor-char {
+        color: $text-sub;
+        font-family: 'Kaiti SC', STKaiti, KaiTi, serif;
+        font-size: 52rpx;
+        font-weight: 800;
+        line-height: 1.2;
+    }
+
+    .neighbor-arrow {
+        display: block;
+        width: 26rpx;
+        height: 26rpx;
+        opacity: 0.75;
+        pointer-events: none;
+    }
+
+    .neighbor-arrow.is-left {
         transform: rotate(180deg);
     }
 
-    .btn-switch.disabled,
+    .neighbor-card.disabled,
     .btn-finish.disabled,
     .btn-reset.disabled,
     .tool-btn.disabled {
@@ -856,6 +1085,12 @@
             inset 0 4rpx 10rpx rgb(255 255 255 / 0.85),
             0 12rpx 26rpx rgb(167 67 93 / 0.14);
         box-sizing: border-box;
+        overflow: hidden;
+    }
+
+    .writer-slide {
+        width: 400rpx;
+        height: 400rpx;
     }
 
     #character-target-div {
@@ -990,10 +1225,6 @@
         transform: scale(0.97);
     }
 
-    .btn-switch.img-left:active {
-        transform: rotate(180deg) scale(0.97);
-    }
-
     .sentence-char:active,
     .history-item:active,
     .tool-btn:active,
@@ -1001,15 +1232,71 @@
         box-shadow: none;
     }
 
-    @media (max-width: 380px) {
-        .word-wrapper {
-            grid-template-columns: 68rpx minmax(0, 420rpx) 68rpx;
-            gap: 10rpx;
-        }
+    // 邻居字：旧字滑出、新字滑入
+    .slide-next-enter-active,
+    .slide-next-leave-active,
+    .slide-prev-enter-active,
+    .slide-prev-leave-active {
+        transition:
+            transform 140ms ease-out,
+            opacity 140ms ease-out;
+    }
 
-        .current-card {
-            width: 460rpx;
+    .slide-next-enter-from,
+    .slide-prev-leave-to {
+        opacity: 0;
+        transform: translateX(30%);
+    }
+
+    .slide-next-leave-to,
+    .slide-prev-enter-from {
+        opacity: 0;
+        transform: translateX(-30%);
+    }
+
+    // 当前字与拼音：等新字挂载好再从切换方向滑入
+    @keyframes slide-enter-from-right {
+        from {
+            opacity: 0;
+            transform: translateX(24%);
         }
+    }
+
+    @keyframes slide-enter-from-left {
+        from {
+            opacity: 0;
+            transform: translateX(-24%);
+        }
+    }
+
+    @keyframes writer-enter-from-right {
+        from {
+            opacity: 0;
+            transform: translateX(6%);
+        }
+    }
+
+    @keyframes writer-enter-from-left {
+        from {
+            opacity: 0;
+            transform: translateX(-6%);
+        }
+    }
+
+    .slide-enter-next {
+        animation: slide-enter-from-right 260ms ease-out;
+    }
+
+    .slide-enter-prev {
+        animation: slide-enter-from-left 260ms ease-out;
+    }
+
+    .writer-slide.slide-enter-next {
+        animation-name: writer-enter-from-right;
+    }
+
+    .writer-slide.slide-enter-prev {
+        animation-name: writer-enter-from-left;
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -1017,9 +1304,22 @@
             transition: none;
         }
 
-        .pressable:active,
-        .btn-switch.img-left:active {
+        .pressable:active {
             transform: none;
+        }
+
+        .slide-next-enter-active,
+        .slide-next-leave-active,
+        .slide-prev-enter-active,
+        .slide-prev-leave-active {
+            transition: none;
+        }
+
+        .slide-enter-next,
+        .slide-enter-prev,
+        .writer-slide.slide-enter-next,
+        .writer-slide.slide-enter-prev {
+            animation: none;
         }
     }
 </style>
