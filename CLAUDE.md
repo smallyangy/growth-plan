@@ -60,6 +60,7 @@ Single Pinia store at `src/store/useApp.ts` — currently only holds `token`. Ex
 ### Key Dependencies
 
 - `hanzi-writer` — Chinese character stroke animation
+- `pinyin-pro` — tone-marked pinyin for Chinese characters (character learning page, sentence-aware for polyphonic characters)
 - `@icon-park/vue-next` — icon library (ByteDance IconPark)
 - `vant` — UI component library (imported globally in `main.ts`)
 - `vconsole` — mobile debug console, enabled when `VITE_APP_SHOW_CONSOLE=1`
